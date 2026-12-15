@@ -2,6 +2,11 @@ from sqlmodel import SQLModel, Field
 from typing import Optional
 from datetime import date
 from enum import Enum
+from datetime import datetime, timezone
+from sqlalchemy import Column, String, DateTime
+from database import Base
+from typing import Optional
+from sqlmodel import SQLModel, Field
 
 class ExamStatusEnum(str, Enum):
     DRAFT = "Draft"
@@ -59,3 +64,16 @@ class ExamMark(SQLModel, table=True):
     marks_obtained: Optional[float] = None
     is_absent: bool = False
     remarks: Optional[str] = None
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+
+    setting_key = Column(String(100), primary_key=True, index=True)
+    setting_value = Column(String(255), nullable=True)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )     
+class SystemSetting(SQLModel, table=True):
+    setting_key: str = Field(primary_key=True)
+    setting_value: Optional[str] = None    

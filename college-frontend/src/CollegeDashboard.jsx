@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Reports from './Reports';
 import MarksEntry from './MarksEntry';
+import AttendanceDeadlineCard from "./AttendanceDeadlineCard";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
 
 const API_BASE_URL = 'https://college-backend-007.onrender.com/api';
@@ -567,6 +568,7 @@ export default function CollegeDashboard() {
               subjects={currentUser.role === 'faculty' ? filteredSubjects : data.subjects} 
               allocations={data.allocations}
               activeFaculty={activeFacultyId}
+              isAdmin={currentUser.role === 'admin'}
             />
           )}
           {activeTab === 'edit_attendance' && (
@@ -906,15 +908,35 @@ function OverviewDashboard({ currentUser }) {
   );
 }
 
-function FacultyBackfillAttendance({ subjects = [], allocations = [], activeFaculty }) {
+function FacultyBackfillAttendance({ subjects = [], allocations = [], activeFaculty, isAdmin = false }) {
   const [subject, setSubject] = useState('');
   const [batch, setBatch] = useState('All');
   const [lectureSeq, setLectureSeq] = useState(1);
   const [date, setDate] = useState('');
+  const [activeDeadline, setActiveDeadline] = useState('2026-12-02');
   
   const [students, setStudents] = useState([]);
   const [attendance, setAttendance] = useState({});
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/admin/attendance-deadline`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (data?.extension_date) setActiveDeadline(data.extension_date);
+      })
+      .catch(() => {});
+  }, []);
+
+  const parsedDeadline = activeDeadline ? new Date(`${activeDeadline}T00:00:00`) : null;
+  const formattedDeadline =
+    parsedDeadline && !isNaN(parsedDeadline.getTime())
+      ? parsedDeadline.toLocaleDateString('en-US', {
+          month: 'long',
+          day: '2-digit',
+          year: 'numeric',
+        })
+      : 'December 02, 2026';
 
   const isPractical = subject.includes('_PRACTICAL');
 
@@ -994,8 +1016,14 @@ function FacultyBackfillAttendance({ subjects = [], allocations = [], activeFacu
         <span style={{ fontSize: '24px' }}>⏳</span>
         <h2 style={{ margin: 0, color: '#1e40af' }}>Backfill Past Lecture Attendance</h2>
       </div>
+      {isAdmin && (
+        <AttendanceDeadlineCard
+          apiBaseUrl={API_BASE_URL}
+          onDeadlineUpdated={setActiveDeadline}
+        />
+      )}
       <p style={{ color: '#64748b', fontSize: '13px', marginTop: 0, marginBottom: '20px' }}>
-        Use this tab to log lectures conducted prior to the app's launch. <strong>Deadline: December 02, 2026.</strong>
+        Use this tab to log lectures conducted prior to the app's launch. <strong>Deadline: {formattedDeadline}.</strong>
       </p>
 
       <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', flexWrap: 'wrap', backgroundColor: '#eff6ff', padding: '16px', borderRadius: '8px', alignItems: 'center' }}>

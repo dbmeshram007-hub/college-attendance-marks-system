@@ -3,7 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session, select
 from typing import List, Optional
 import re
-
+from datetime import date
+from app.models import Student, Faculty, Subject, FacultyAllocation, Attendance, ExamMark, SystemSetting
 from app.database import get_db
 from app.models import Student, Faculty, Subject, FacultyAllocation, Attendance, ExamMark
 from app.routers import attendance, marks, reports
@@ -31,6 +32,9 @@ app.include_router(marks.router)
 app.include_router(reports.router)
 
 # 4. Models
+class AttendanceDeadlinePayload(BaseModel):
+    extension_date: date
+
 class ChangePasswordPayload(BaseModel):
     faculty_id: str
     old_password: str
@@ -144,6 +148,30 @@ def admin_reset_password(payload: AdminResetPasswordPayload, db: Session = Depen
 # ==========================================
 # ADMIN MANAGEMENT CONSOLE ENDPOINTS
 # ==========================================
+
+@app.get("/api/admin/attendance-deadline")
+def get_attendance_deadline(db: Session = Depends(get_db)):
+    setting = db.get(SystemSetting, "attendance_extension_date")
+    if setting and setting.setting_value:
+        return {"extension_date": setting.setting_value}
+    return {"extension_date": "2026-12-02"}
+
+@app.post("/api/admin/attendance-deadline")
+def update_attendance_deadline(payload: AttendanceDeadlinePayload, db: Session = Depends(get_db)):
+    setting = db.get(SystemSetting, "attendance_extension_date")
+    new_date_str = payload.extension_date.isoformat()
+
+    if setting:
+        setting.setting_value = new_date_str
+    else:
+        setting = SystemSetting(setting_key="attendance_extension_date", setting_value=new_date_str)
+        db.add(setting)
+
+    db.commit()
+    return {
+        "extension_date": new_date_str,
+        "message": f"Attendance backfill deadline updated to {payload.extension_date.strftime('%d-%b-%Y')}."
+    }
 
 @app.post("/api/admin/promote")
 def promote_students(payload: PromotePayload, db: Session = Depends(get_db)):

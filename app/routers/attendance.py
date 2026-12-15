@@ -6,11 +6,22 @@ from sqlmodel import Session, select
 from app.database import get_db
 from app.models import Attendance, Subject
 import re
+from app.models import Attendance, Subject, SystemSetting
 
 router = APIRouter(prefix="/api/attendance", tags=["Attendance"])
 
 # STIPULATED DEADLINE: Backfilling past attendance is allowed only until this date
-BACKFILL_DEADLINE = date(2026, 12, 2)
+DEFAULT_BACKFILL_DEADLINE = date(2026, 12, 2)
+DEADLINE_KEY = "attendance_extension_date"
+
+def get_active_deadline(db: Session) -> date:
+    setting = db.get(SystemSetting, DEADLINE_KEY)
+    if setting and setting.setting_value:
+        try:
+            return date.fromisoformat(setting.setting_value)
+        except ValueError:
+            pass
+    return DEFAULT_BACKFILL_DEADLINE
 
 class StudentRecord(BaseModel):
     student_id: str
@@ -45,10 +56,11 @@ def submit_attendance(payload: SubmitAttendancePayload, db: Session = Depends(ge
     today = datetime.now().date()
     if payload.date < today:
         if payload.is_faculty_backfill:
-            if today > BACKFILL_DEADLINE:
+            active_deadline = get_active_deadline(db)
+            if today > active_deadline:
                 raise HTTPException(
-                    status_code=403, 
-                    detail=f"⚠️ Backfill window has expired! The deadline to enter past attendance was {BACKFILL_DEADLINE.strftime('%d-%b-%Y')}."
+                    status_code=403,
+                    detail=f"⚠️ Backfill window has expired! The deadline to enter past attendance was {active_deadline.strftime('%d-%b-%Y')}."
                 )
 
     for rec in payload.records:
