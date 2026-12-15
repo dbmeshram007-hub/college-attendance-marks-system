@@ -1,14 +1,16 @@
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from sqlmodel import Session, select
+from sqlmodel import Session, select, SQLModel
 from typing import List, Optional
 import re
 from datetime import date
 from app.models import Student, Faculty, Subject, FacultyAllocation, Attendance, ExamMark, SystemSetting
-from app.database import get_db
-from app.models import Student, Faculty, Subject, FacultyAllocation, Attendance, ExamMark
+from app.database import get_db, engine
+from app.models import Student, Faculty, Subject, FacultyAllocation, Attendance, ExamMark, SystemSetting
 from app.routers import attendance, marks, reports
 from pydantic import BaseModel
+
+SQLModel.metadata.create_all(engine)
 
 # 1. Create the App
 app = FastAPI(title="College Attendance & Marks API")
