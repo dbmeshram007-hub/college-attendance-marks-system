@@ -5,41 +5,64 @@ const API_BASE_URL = 'https://college-backend-007.onrender.com/api';
 export default function MarksEntry({ subjects = [] }) {
   const [subject, setSubject] = useState('');
   const [batch, setBatch] = useState('All');
-  const [examName, setExamName] = useState('Sessional 1 (Theory)');
-  const [maxMarks, setMaxMarks] = useState(15.0);
-  
+  const [examName, setExamName] = useState('Sessional 1');
+  const [maxMarks, setMaxMarks] = useState('20');
+
   const [examData, setExamData] = useState(null);
   const [students, setStudents] = useState([]);
   const [marksData, setMarksData] = useState({});
   const [loading, setLoading] = useState(false);
+  const [statusMessage, setStatusMessage] = useState({ type: '', text: '' });
 
+  // Helper to show inline feedback instead of browser popups
+  const showMessage = (type, text) => {
+    setStatusMessage({ type, text });
+  };
+
+  // Load or create the selected exam and fetch enrolled students + existing marks
   const loadExamAndStudents = async () => {
+    setStatusMessage({ type: '', text: '' });
+
     if (!subject.trim()) {
-      alert("Please enter a Subject Code first (e.g., BP501T)");
+      showMessage('error', 'Please select a Subject first (e.g., BP501T).');
       return;
     }
+
+    const parsedMax = Number(maxMarks);
+    if (!maxMarks || isNaN(parsedMax) || parsedMax <= 0) {
+      showMessage('error', 'Please enter a valid Maximum Marks value greater than 0.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const examRes = await fetch(`${API_BASE_URL}/marks/exams/${subject.trim()}?exam_name=${encodeURIComponent(examName)}&max_marks=${maxMarks}`);
-      
+      const examRes = await fetch(
+        `${API_BASE_URL}/marks/exams/${encodeURIComponent(subject.trim())}?exam_name=${encodeURIComponent(examName)}&max_marks=${parsedMax}`
+      );
+
       if (!examRes.ok) {
-        let errorMsg = "Error loading exam data.";
+        let errorMsg = 'Error loading exam data.';
         try {
           const errJson = await examRes.json();
           errorMsg = errJson.detail || errorMsg;
         } catch (e) {}
-        alert(errorMsg);
+        showMessage('error', errorMsg);
         setLoading(false);
         return;
       }
-      
+
       const examJson = await examRes.json();
       setExamData(examJson);
 
-      const studentUrl = `${API_BASE_URL}/students?batch=${batch}&subject_id=${subject.trim()}`;
+      // Sync the editable Max Marks box with the saved exam's Max Marks
+      if (examJson.max_marks !== undefined && examJson.max_marks !== null) {
+        setMaxMarks(String(examJson.max_marks));
+      }
+
+      const studentUrl = `${API_BASE_URL}/students?batch=${encodeURIComponent(batch)}&subject_id=${encodeURIComponent(subject.trim())}`;
       const studentRes = await fetch(studentUrl);
       const studentList = await studentRes.json();
-      
+
       const validStudents = Array.isArray(studentList) ? studentList : [];
       setStudents(validStudents);
 
@@ -47,79 +70,100 @@ export default function MarksEntry({ subjects = [] }) {
       const existingMarks = await marksRes.json();
 
       const initial = {};
-      validStudents.forEach(s => {
-        const found = Array.isArray(existingMarks) ? existingMarks.find(m => m.student_id === s.student_id) : null;
+      validStudents.forEach((s) => {
+        const found = Array.isArray(existingMarks)
+          ? existingMarks.find((m) => m.student_id === s.student_id)
+          : null;
         initial[s.student_id] = {
           marks: found && found.marks_obtained !== null ? found.marks_obtained : '',
-          isAbsent: found ? found.is_absent : false
+          isAbsent: found ? found.is_absent : false,
         };
       });
       setMarksData(initial);
-
     } catch (e) {
       console.error(e);
-      alert("Error loading exam and student data.");
+      showMessage('error', 'Error loading exam and student data. Please check your connection.');
     } finally {
       setLoading(false);
     }
   };
 
+  // Validate and update an individual student's mark entry
   const handleMarkChange = (studentId, value) => {
+    setStatusMessage({ type: '', text: '' });
     if (value !== '' && isNaN(Number(value))) return;
-    if (Number(value) > maxMarks) {
-      alert(`Marks cannot exceed the maximum of ${maxMarks}`);
+
+    const parsedMax = Number(maxMarks);
+    if (value !== '' && Number(value) < 0) {
+      showMessage('error', 'Marks cannot be less than 0.');
       return;
     }
-    setMarksData(prev => ({
+    if (value !== '' && !isNaN(parsedMax) && parsedMax > 0 && Number(value) > parsedMax) {
+      showMessage('error', `Marks cannot exceed the maximum of ${parsedMax}.`);
+      return;
+    }
+
+    setMarksData((prev) => ({
       ...prev,
-      [studentId]: { ...prev[studentId], marks: value }
+      [studentId]: { ...prev[studentId], marks: value },
     }));
   };
 
+  // Toggle a student's absent checkbox and clear their marks if marked absent
   const handleAbsentToggle = (studentId) => {
-    setMarksData(prev => {
+    setMarksData((prev) => {
       const isCurrentlyAbsent = prev[studentId].isAbsent;
       return {
         ...prev,
         [studentId]: {
           marks: !isCurrentlyAbsent ? '' : prev[studentId].marks,
-          isAbsent: !isCurrentlyAbsent
-        }
+          isAbsent: !isCurrentlyAbsent,
+        },
       };
     });
   };
 
+  // Submit marks (and teacher-specified Max Marks) as Draft or Published
   const submitMarks = async (actionType) => {
     if (!examData) return;
+    setStatusMessage({ type: '', text: '' });
+
+    const parsedMax = Number(maxMarks);
+    if (!maxMarks || isNaN(parsedMax) || parsedMax <= 0) {
+      showMessage('error', 'Please enter a valid Maximum Marks value greater than 0 before saving.');
+      return;
+    }
+
     setLoading(true);
-    
+
     const payload = {
       exam_id: examData.id,
       action_type: actionType,
+      max_marks: parsedMax,
       marks: Object.entries(marksData).map(([student_id, data]) => ({
         student_id,
         marks_obtained: data.marks === '' ? null : Number(data.marks),
         is_absent: data.isAbsent,
-        remarks: null
-      }))
+        remarks: null,
+      })),
     };
 
     try {
       const response = await fetch(`${API_BASE_URL}/marks/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
       const result = await response.json();
       if (response.ok) {
-        alert(result.message);
-        setExamData(prev => ({ ...prev, status: result.status }));
+        showMessage('success', result.message);
+        setExamData((prev) => ({ ...prev, status: result.status, max_marks: parsedMax }));
       } else {
-        alert(result.detail || "Failed to submit marks.");
+        showMessage('error', result.detail || 'Failed to submit marks.');
       }
     } catch (e) {
       console.error(e);
-      alert("Error connecting to server.");
+      showMessage('error', 'Error connecting to server.');
     } finally {
       setLoading(false);
     }
@@ -130,59 +174,106 @@ export default function MarksEntry({ subjects = [] }) {
   return (
     <div style={{ padding: '24px', background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
       <h2 style={{ marginTop: 0, color: '#0f172a', marginBottom: '1rem' }}>Enter & Manage Exam Marks</h2>
-      
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', flexWrap: 'wrap' }}>
-        
-        <select 
-          value={subject} 
-          onChange={e => setSubject(e.target.value)} 
-          style={{ padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, minWidth: '200px', backgroundColor: 'white' }}
-        >
-          <option value="">-- Select Subject from Database --</option>
-          {subjects.map(s => (
-             <option key={s.subject_code} value={s.subject_code}>
-               {s.subject_code} - {s.subject_name}
-             </option>
-          ))}
-        </select>
 
-        <select 
-          value={batch} 
-          onChange={e => setBatch(e.target.value)} 
-          style={{ padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
-        >
-          <option value="All">All Batches</option>
-          <option value="A">Batch A</option>
-          <option value="B">Batch B</option>
-          <option value="C">Batch C</option>
-        </select>
-        <select
-          value={examName}
-          onChange={e => {
-            const val = e.target.value;
-            setExamName(val);
-            if (val.includes('Practical')) setMaxMarks(15.0);
-            else if (val.includes('Sessional')) setMaxMarks(15.0);
-            else setMaxMarks(75.0);
+      {statusMessage.text && (
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: '8px',
+            marginBottom: '16px',
+            fontSize: '14px',
+            fontWeight: '600',
+            backgroundColor: statusMessage.type === 'error' ? '#fef2f2' : '#f0fdf4',
+            color: statusMessage.type === 'error' ? '#b91c1c' : '#15803d',
+            border: `1px solid ${statusMessage.type === 'error' ? '#fecaca' : '#bbf7d0'}`,
           }}
-          style={{ padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
         >
-          <option value="Sessional 1">Sessional 1 (Max 20)</option>
-          <option value="Sessional 2">Sessional 2 (Max 20)</option>
-          <option value="Practical">Practical (Max 20)</option>
-          
-        </select>
-        <input 
-          type="number"
-          placeholder="Max Marks" 
-          value={maxMarks} 
-          onChange={e => setMaxMarks(Number(e.target.value))} 
-          style={{ padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '90px' }} 
-        />
-        <button 
-          onClick={loadExamAndStudents} 
-          disabled={loading} 
-          style={{ padding: '10px 24px', background: '#0f172a', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
+          {statusMessage.text}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <div style={{ flex: 1, minWidth: '200px' }}>
+          <label style={{ display: 'block', fontSize: '11px', fontWeight: 'bold', color: '#475569', marginBottom: '4px' }}>
+            Subject
+          </label>
+          <select
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: 'white' }}
+          >
+            <option value="">-- Select Subject from Database --</option>
+            {subjects.map((s) => (
+              <option key={s.subject_code} value={s.subject_code}>
+                {s.subject_code} - {s.subject_name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '11px', fontWeight: 'bold', color: '#475569', marginBottom: '4px' }}>
+            Batch
+          </label>
+          <select
+            value={batch}
+            onChange={(e) => setBatch(e.target.value)}
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: 'white' }}
+          >
+            <option value="All">All Batches</option>
+            <option value="A">Batch A</option>
+            <option value="B">Batch B</option>
+            <option value="C">Batch C</option>
+          </select>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '11px', fontWeight: 'bold', color: '#475569', marginBottom: '4px' }}>
+            Exam Type
+          </label>
+          <select
+            value={examName}
+            onChange={(e) => {
+              setExamName(e.target.value);
+              setExamData(null);
+              setStudents([]);
+            }}
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: 'white' }}
+          >
+            <option value="Sessional 1">Sessional 1</option>
+            <option value="Sessional 2">Sessional 2</option>
+            <option value="Remedial Exam">Remedial Exam</option>
+            <option value="Practical">Practical</option>
+          </select>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '11px', fontWeight: 'bold', color: '#475569', marginBottom: '4px' }}>
+            Max Marks
+          </label>
+          <input
+            type="number"
+            min="1"
+            step="0.5"
+            placeholder="e.g. 20"
+            value={maxMarks}
+            disabled={isLocked}
+            onChange={(e) => setMaxMarks(e.target.value)}
+            style={{
+              padding: '10px',
+              borderRadius: '6px',
+              border: '1px solid #cbd5e1',
+              width: '100px',
+              backgroundColor: isLocked ? '#f1f5f9' : 'white',
+              fontWeight: 'bold',
+            }}
+          />
+        </div>
+
+        <button
+          onClick={loadExamAndStudents}
+          disabled={loading}
+          style={{ padding: '10px 24px', background: '#0f172a', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', height: '40px' }}
         >
           {loading ? 'Loading...' : 'Load Exam Grid'}
         </button>
@@ -190,16 +281,22 @@ export default function MarksEntry({ subjects = [] }) {
 
       {examData && (
         <div style={{ padding: '16px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
-          <h3 style={{ margin: '0 0 6px 0', color: '#0f172a' }}>{examData.subject_id} - {examData.exam_name}</h3>
-          <div style={{ display: 'flex', gap: '20px', color: '#475569', fontSize: '14px' }}>
-            <span><strong>Max Marks:</strong> {examData.max_marks}</span>
-            <span style={{ 
-              color: isLocked ? '#b91c1c' : '#0369a1', 
-              fontWeight: 'bold',
-              padding: '2px 8px',
-              backgroundColor: isLocked ? '#fee2e2' : '#e0f2fe',
-              borderRadius: '4px'
-            }}>
+          <h3 style={{ margin: '0 0 6px 0', color: '#0f172a' }}>
+            {examData.subject_id} - {examData.exam_name}
+          </h3>
+          <div style={{ display: 'flex', gap: '20px', color: '#475569', fontSize: '14px', flexWrap: 'wrap' }}>
+            <span>
+              <strong>Max Marks:</strong> {maxMarks || examData.max_marks}
+            </span>
+            <span
+              style={{
+                color: isLocked ? '#b91c1c' : '#0369a1',
+                fontWeight: 'bold',
+                padding: '2px 8px',
+                backgroundColor: isLocked ? '#fee2e2' : '#e0f2fe',
+                borderRadius: '4px',
+              }}
+            >
               Status: {examData.status}
             </span>
           </div>
@@ -218,7 +315,7 @@ export default function MarksEntry({ subjects = [] }) {
               </tr>
             </thead>
             <tbody>
-              {students.map(s => {
+              {students.map((s) => {
                 const sData = marksData[s.student_id] || { marks: '', isAbsent: false };
                 return (
                   <tr key={s.student_id} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -230,15 +327,15 @@ export default function MarksEntry({ subjects = [] }) {
                         value={sData.marks}
                         onChange={(e) => handleMarkChange(s.student_id, e.target.value)}
                         disabled={isLocked || sData.isAbsent}
-                        placeholder={sData.isAbsent ? "ABSENT" : `out of ${maxMarks}`}
+                        placeholder={sData.isAbsent ? 'ABSENT' : `out of ${maxMarks || '?'}`}
                         style={{
                           padding: '8px 12px',
                           borderRadius: '6px',
                           border: '1px solid #cbd5e1',
                           width: '140px',
-                          backgroundColor: (isLocked || sData.isAbsent) ? '#f1f5f9' : 'white',
+                          backgroundColor: isLocked || sData.isAbsent ? '#f1f5f9' : 'white',
                           fontWeight: 'bold',
-                          color: sData.isAbsent ? '#ef4444' : '#0f172a'
+                          color: sData.isAbsent ? '#ef4444' : '#0f172a',
                         }}
                       />
                     </td>
@@ -285,7 +382,7 @@ export default function MarksEntry({ subjects = [] }) {
         </>
       ) : (
         <p style={{ color: '#64748b', fontStyle: 'italic' }}>
-          No exam grid loaded. Enter a Subject Code and Exam Name, then click "Load Exam Grid".
+          No exam grid loaded. Select a Subject, Exam Type, and Max Marks, then click "Load Exam Grid".
         </p>
       )}
     </div>

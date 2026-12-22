@@ -17,13 +17,14 @@ class StudentMarkInput(BaseModel):
 class SubmitMarksPayload(BaseModel):
     exam_id: int
     action_type: str
+    max_marks: Optional[float] = None
     marks: List[StudentMarkInput]
 
 @router.get("/exams/{subject_id}")
 def get_or_create_exam(
     subject_id: str, 
     exam_name: str = "Sessional 1", 
-    max_marks: float = 15.0, 
+    max_marks: float = 20.0, 
     db: Session = Depends(get_db)
 ):
     search_code = subject_id.strip().upper()
@@ -82,12 +83,21 @@ def submit_exam_marks(payload: SubmitMarksPayload, db: Session = Depends(get_db)
             status_code=400, 
             detail="This exam is already published and locked."
         )
+
+    # Allow the teacher to set/update Max Marks before the exam is published
+    if payload.max_marks is not None:
+        if payload.max_marks <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Maximum marks must be greater than 0."
+            )
+        exam.max_marks = payload.max_marks
     
     for mark_data in payload.marks:
-        if mark_data.marks_obtained is not None and mark_data.marks_obtained > exam.max_marks:
+        if mark_data.marks_obtained is not None and (mark_data.marks_obtained < 0 or mark_data.marks_obtained > exam.max_marks):
             raise HTTPException(
                 status_code=400, 
-                detail=f"Marks for {mark_data.student_id} exceed maximum ({exam.max_marks})"
+                detail=f"Marks for {mark_data.student_id} must be between 0 and {exam.max_marks}."
             )
             
         stmt = select(ExamMark).where(
